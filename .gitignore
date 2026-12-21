@@ -1,7 +1,6 @@
 OGFiles/
 node_modules/
 dist/
-.vercel/
 *.local
 .DS_Store
 __pycache__/

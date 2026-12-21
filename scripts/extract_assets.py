@@ -192,7 +192,6 @@ def main():
     bg_sources = {
         "purble_bg": "UI/PURBLEPLACE/PURBLEPLACEBACKGROUNDX2.JPG",
         "purble_fg": "UI/PURBLEPLACE/PURBLEPLACEFOREGROUNDX2.PNG",
-        "loading": "UI/PURBLEPLACE/LOADINGX2.JPG",
         "pairs_bg": "UI/CONCENTRATION/BACKGROUNDX2.PNG",
         "pairs_board": "UI/CONCENTRATION/GAMEBOARDX2.PNG",
         "cakes_bg": "UI/COMFYCAKES/COMFYCAKESBACKGROUND2X2.JPG",
