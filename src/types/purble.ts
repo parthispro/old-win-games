@@ -167,7 +167,16 @@ export interface GameOptions {
   showTips: boolean;
   pairsUntimed: boolean;
   cakesOneAtATime: boolean;
+  alwaysContinue: boolean;
   difficulties: Record<MiniGameId, Difficulty>;
+}
+
+export interface SavedGameEnvelope<T = unknown> {
+  game: MiniGameId;
+  difficulty: Difficulty;
+  summary: string;
+  updatedAt: string;
+  state: T;
 }
 
 export interface DiffStats {

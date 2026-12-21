@@ -1,9 +1,20 @@
 import { assets } from '../core/assets';
 import { sound } from '../core/audio';
 import { MoviePlayer } from '../core/movie';
-import { recordGameResult } from '../core/storage';
-import type { CakesManifest, Difficulty } from '../types/purble';
+import { clearSavedGame, recordGameResult, saveGameProgress } from '../core/storage';
+import type { CakesManifest, Difficulty, SavedGameEnvelope } from '../types/purble';
 import type { GameScene, SceneContext } from './SceneTypes';
+
+export interface CakesSavedState {
+  targetOrder: CakeModel;
+  slots: BeltSlot[];
+  correctCakes: number;
+  wrongCakes: number;
+  score: number;
+  movesMade: number;
+  beltTimer: number;
+  slideCountSinceSpawn: number;
+}
 
 interface CakeModel {
   pan: number; // 0=round, 1=rect, 2=heart
@@ -79,7 +90,12 @@ export class CakesGame implements GameScene {
   private pressedKey: string | null = null;
   private bgCache: HTMLCanvasElement;
 
-  constructor(ctx: SceneContext, data: CakesManifest, difficulty: Difficulty) {
+  constructor(
+    ctx: SceneContext,
+    data: CakesManifest,
+    difficulty: Difficulty,
+    saved?: SavedGameEnvelope<CakesSavedState> | null
+  ) {
     this.ctx = ctx;
     this.data = data;
     this.difficulty = difficulty;
@@ -103,7 +119,54 @@ export class CakesGame implements GameScene {
       'CC_BADCAKE',
       'CC_CAKEONTV',
     ]);
-    this.startNewGame();
+    if (saved?.state) {
+      this.restoreFromSaved(saved.state);
+    } else {
+      this.startNewGame();
+    }
+  }
+
+  saveProgress(): void {
+    if (this.phase !== 'playing') return;
+    if (this.movesMade === 0 && this.correctCakes === 0 && this.wrongCakes === 0) return;
+    const state: CakesSavedState = {
+      targetOrder: this.targetOrder,
+      slots: this.slots,
+      correctCakes: this.correctCakes,
+      wrongCakes: this.wrongCakes,
+      score: this.score,
+      movesMade: this.movesMade,
+      beltTimer: this.beltTimer,
+      slideCountSinceSpawn: this.slideCountSinceSpawn,
+    };
+    saveGameProgress(
+      'cakes',
+      this.difficulty,
+      `Cakes: ${this.correctCakes}/${this.cakesNeeded} • Score: ${this.score}`,
+      state
+    );
+  }
+
+  private restoreFromSaved(st: CakesSavedState): void {
+    const prefix = this.difficulty === 'beginner' ? 'Beginner' : this.difficulty === 'intermediate' ? 'Intermediate' : 'Expert';
+    this.cakesNeeded = this.numVar(`${prefix}CakesNeeded`, 5);
+    this.missedAllowed = this.numVar(`${prefix}MissedCakesAllowed`, 3);
+    this.beltInterval = Math.max(4.5, this.numVar(`${prefix}BeltSlideTime`, 5) + 1.5);
+    this.spawnEverySlides = Math.max(3, Math.floor(this.numVar(`${prefix}NumSlidesToAddCake`, 5) / 2) + 1);
+    this.oneCakeAtATime = this.difficulty === 'beginner' || this.ctx.options.cakesOneAtATime;
+
+    this.targetOrder = st.targetOrder;
+    this.slots = st.slots;
+    this.correctCakes = st.correctCakes;
+    this.wrongCakes = st.wrongCakes;
+    this.score = st.score;
+    this.movesMade = st.movesMade;
+    this.beltTimer = st.beltTimer;
+    this.slideCountSinceSpawn = st.slideCountSinceSpawn;
+    this.phase = 'playing';
+    this.chefState = 'idle';
+    this.chef.reset(this.data.movies['UI/COMFYCAKES/CHEF/CHEFIDLEMOVIE.XML'], true);
+    this.updateStatus();
   }
 
   private buildToolHits(): void {
@@ -142,6 +205,7 @@ export class CakesGame implements GameScene {
   }
 
   private startNewGame(): void {
+    clearSavedGame('cakes');
     this.difficulty = this.ctx.options.difficulties.cakes;
     const prefix = this.difficulty === 'beginner' ? 'Beginner' : this.difficulty === 'intermediate' ? 'Intermediate' : 'Expert';
     this.cakesNeeded = this.numVar(`${prefix}CakesNeeded`, 5);
@@ -341,6 +405,7 @@ export class CakesGame implements GameScene {
   }
 
   private finishGame(won: boolean): void {
+    clearSavedGame('cakes');
     this.phase = won ? 'won' : 'lost';
     let effBonus = 0;
     if (won) {
@@ -405,6 +470,7 @@ export class CakesGame implements GameScene {
       };
       this.machineAnims[0] = 0.45;
       sound.play('CC_CAKEPANBUTTON');
+      this.saveProgress();
       return;
     }
 
@@ -484,6 +550,7 @@ export class CakesGame implements GameScene {
       }
       this.machineAnims[5] = 0.45;
     }
+    this.saveProgress();
   }
 
   private drawCake(g: CanvasRenderingContext2D, cake: CakeModel, cx: number, cy: number, scale = 1): void {

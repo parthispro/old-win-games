@@ -87,7 +87,10 @@ export class AssetStore {
       this.modulePromises.set(
         key,
         fetch(assetUrl('purble-assets/data/pairs.json'))
-          .then((r) => r.json() as Promise<PairsManifest>)
+          .then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status} loading pairs.json`);
+            return r.json() as Promise<PairsManifest>;
+          })
           .then(async (data) => {
             const shared = await this.loadShared();
             await this.preloadSprites(data.sprites, [
@@ -98,6 +101,10 @@ export class AssetStore {
             ]);
             this.pairs = data;
             return data;
+          })
+          .catch((err) => {
+            this.modulePromises.delete(key);
+            throw err;
           })
       );
     }
@@ -111,12 +118,19 @@ export class AssetStore {
       this.modulePromises.set(
         key,
         fetch(assetUrl('purble-assets/data/cakes.json'))
-          .then((r) => r.json() as Promise<CakesManifest>)
+          .then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status} loading cakes.json`);
+            return r.json() as Promise<CakesManifest>;
+          })
           .then(async (data) => {
             const shared = await this.loadShared();
             await this.preloadSprites(data.sprites, [shared.bg.cakes_bg]);
             this.cakes = data;
             return data;
+          })
+          .catch((err) => {
+            this.modulePromises.delete(key);
+            throw err;
           })
       );
     }
@@ -130,12 +144,19 @@ export class AssetStore {
       this.modulePromises.set(
         key,
         fetch(assetUrl('purble-assets/data/shop.json'))
-          .then((r) => r.json() as Promise<ShopManifest>)
+          .then((r) => {
+            if (!r.ok) throw new Error(`HTTP ${r.status} loading shop.json`);
+            return r.json() as Promise<ShopManifest>;
+          })
           .then(async (data) => {
             const shared = await this.loadShared();
             await this.preloadSprites(data.sprites, [shared.bg.shop_bg]);
             this.shop = data;
             return data;
+          })
+          .catch((err) => {
+            this.modulePromises.delete(key);
+            throw err;
           })
       );
     }

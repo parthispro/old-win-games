@@ -1,4 +1,4 @@
-import type { Difficulty, GameOptions, MiniGameId } from '../types/purble';
+import type { Difficulty, GameOptions, MiniGameId, SavedGameEnvelope } from '../types/purble';
 import type { ModalHost } from './ModalManager';
 
 export interface GameScene {
@@ -11,6 +11,7 @@ export interface GameScene {
   newGame?(): void;
   hint?(): void;
   onOptionsChanged?(): void;
+  saveProgress?(): void;
   destroy?(): void;
 }
 
@@ -21,7 +22,8 @@ export interface SceneContext {
   clearTip(): void;
   setStatus(text: string): void;
   setToolbar(cfg: { canNewGame: boolean; canHint: boolean; gameId: MiniGameId | null }): void;
-  openGame(game: MiniGameId, diff?: Difficulty): void;
+  openGame(game: MiniGameId, diff?: Difficulty, saved?: SavedGameEnvelope | null): void;
+  setAlwaysContinue(val: boolean): void;
   goTown(): void;
   goHome(): void;
 }

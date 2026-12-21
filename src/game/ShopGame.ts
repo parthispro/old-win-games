@@ -1,9 +1,23 @@
 import { assets } from '../core/assets';
 import { sound } from '../core/audio';
 import { MoviePlayer } from '../core/movie';
-import { recordGameResult } from '../core/storage';
-import type { Difficulty, ShopManifest, ShopTemplate } from '../types/purble';
+import { clearSavedGame, recordGameResult, saveGameProgress } from '../core/storage';
+import type { Difficulty, SavedGameEnvelope, ShopManifest, ShopTemplate } from '../types/purble';
 import type { GameScene, SceneContext } from './SceneTypes';
+
+export interface ShopSavedState {
+  templateId: number;
+  secret: Partial<Record<FeatureSlot, ColorName>>;
+  secretVariants: Partial<Record<FeatureSlot, number>>;
+  shelfVariants: Record<string, number>;
+  currentGuess: Partial<Record<FeatureSlot, { color: ColorName; variant: number }>>;
+  tags: Record<string, TagState>;
+  lockedCorrect: Partial<Record<FeatureSlot, ColorName>>;
+  history: GuessRecord[];
+  lastRcrf: number | null;
+  lastRcwf: number | null;
+  hintsUsed: number;
+}
 
 type FeatureSlot = 'Eye' | 'Nose' | 'Mouth' | 'Hair' | 'Accessory';
 type ColorName = 'Red' | 'Purple' | 'Yellow' | 'Blue' | 'Green';
@@ -67,7 +81,12 @@ export class ShopGame implements GameScene {
   private pressedKey: string | null = null;
   private bgCache: HTMLCanvasElement;
 
-  constructor(ctx: SceneContext, data: ShopManifest, difficulty: Difficulty) {
+  constructor(
+    ctx: SceneContext,
+    data: ShopManifest,
+    difficulty: Difficulty,
+    saved?: SavedGameEnvelope<ShopSavedState> | null
+  ) {
     this.ctx = ctx;
     this.data = data;
     this.difficulty = difficulty;
@@ -77,19 +96,45 @@ export class ShopGame implements GameScene {
     this.bgCache.height = 992;
     this.ctx.setToolbar({ canNewGame: true, canHint: true, gameId: 'shop' });
     sound.preload(['UI_BUTTON', 'UI_SELECT', 'BAD_MOVE', 'BAP_INTRO', 'BAP_FACE_INFLATE', 'BAP_WIN_GAME', 'LOSE_GAME']);
-    this.startNewGame();
+    if (saved?.state) {
+      this.restoreFromSaved(saved.state);
+    } else {
+      this.startNewGame();
+    }
   }
 
-  newGame(): void {
-    this.startNewGame();
+  saveProgress(): void {
+    if (this.phase !== 'playing') return;
+    if (
+      this.history.length === 0 &&
+      Object.keys(this.currentGuess).length === 0 &&
+      Object.keys(this.tags).length === 0 &&
+      this.hintsUsed === 0
+    ) {
+      return;
+    }
+    const shelfVariants: Record<string, number> = {};
+    for (const b of this.shelfButtons) {
+      shelfVariants[`${b.color}${b.slot}`] = b.variant;
+    }
+    const state: ShopSavedState = {
+      templateId: this.template.id,
+      secret: this.secret,
+      secretVariants: this.secretVariants,
+      shelfVariants,
+      currentGuess: this.currentGuess,
+      tags: this.tags,
+      lockedCorrect: this.lockedCorrect,
+      history: this.history,
+      lastRcrf: this.lastRcrf,
+      lastRcwf: this.lastRcwf,
+      hintsUsed: this.hintsUsed,
+    };
+    const gTxt = this.maxGuesses > 0 ? `${this.history.length}/${this.maxGuesses}` : `${this.history.length}`;
+    saveGameProgress('shop', this.difficulty, `Guesses: ${gTxt}`, state);
   }
 
-  onOptionsChanged(): void {
-    this.difficulty = this.ctx.options.difficulties.shop;
-  }
-
-  private startNewGame(): void {
-    this.difficulty = this.ctx.options.difficulties.shop;
+  private setupDifficultyAndShelves(shelfVariants?: Record<string, number>): void {
     if (this.difficulty === 'beginner') {
       this.activeSlots = ['Eye', 'Nose', 'Mouth'];
       this.activeColors = ALL_COLORS.slice(0, 3);
@@ -104,26 +149,7 @@ export class ShopGame implements GameScene {
       this.maxGuesses = this.data.constants.MaxGuessesADV || 13;
     }
 
-    this.template = this.data.templates[Math.floor(Math.random() * this.data.templates.length)];
-    this.currentGuess = {};
-    this.tags = {};
-    this.lockedCorrect = {};
-    this.history = [];
-    this.historyOffset = 0;
-    this.lastRcrf = null;
-    this.lastRcwf = null;
-    this.hintsUsed = 0;
-    this.phase = 'playing';
-    this.curtainFrame = 0;
-    this.inflateTimer = 0;
-    this.inflateSlot = null;
-    this.idleTime = 0;
-
-    // Pick random secret & cabinet item variants
-    this.secret = {};
-    this.secretVariants = {};
     this.shelfButtons = [];
-
     const diffSuffix =
       this.difficulty === 'beginner'
         ? 'Beginner'
@@ -132,16 +158,22 @@ export class ShopGame implements GameScene {
           : 'Advanced';
 
     for (const slot of this.activeSlots) {
-      const col = this.activeColors[Math.floor(Math.random() * this.activeColors.length)];
-      this.secret[slot] = col;
-      this.secretVariants[slot] = 1 + Math.floor(Math.random() * 3);
+      if (!shelfVariants) {
+        const col = this.activeColors[Math.floor(Math.random() * this.activeColors.length)];
+        this.secret[slot] = col;
+        this.secretVariants[slot] = 1 + Math.floor(Math.random() * 3);
+      }
 
       const shelfName = `Shelf${slot}${diffSuffix}`;
       const shelf = this.data.cabinet.shelves.find((s) => s.name === shelfName);
       if (!shelf) continue;
 
       for (const color of this.activeColors) {
-        const variant = color === col ? this.secretVariants[slot]! : 1 + Math.floor(Math.random() * 3);
+        const variant = shelfVariants
+          ? (shelfVariants[`${color}${slot}`] ?? 1)
+          : color === this.secret[slot]
+            ? this.secretVariants[slot]!
+            : 1 + Math.floor(Math.random() * 3);
         const cabKey = `${color}${slot}${variant}`;
         const tmplSlot = slot === 'Accessory' ? 'Extras' : slot;
         const tmplKey = this.resolveTemplateKey(`${color}${tmplSlot}${variant}`);
@@ -168,6 +200,58 @@ export class ShopGame implements GameScene {
         });
       }
     }
+  }
+
+  private restoreFromSaved(st: ShopSavedState): void {
+    this.template = this.data.templates.find((t) => t.id === st.templateId) ?? this.data.templates[0];
+    this.secret = st.secret;
+    this.secretVariants = st.secretVariants;
+    this.currentGuess = st.currentGuess;
+    this.tags = st.tags;
+    this.lockedCorrect = st.lockedCorrect;
+    this.history = st.history;
+    this.historyOffset = Math.max(0, this.history.length - 6);
+    this.lastRcrf = st.lastRcrf;
+    this.lastRcwf = st.lastRcwf;
+    this.hintsUsed = st.hintsUsed;
+    this.phase = 'playing';
+    this.curtainFrame = 0;
+    this.inflateTimer = 0;
+    this.inflateSlot = null;
+    this.idleTime = 0;
+    this.setupDifficultyAndShelves(st.shelfVariants);
+    this.rebuildStaticCache();
+    this.updateStatus();
+  }
+
+  newGame(): void {
+    this.startNewGame();
+  }
+
+  onOptionsChanged(): void {
+    this.difficulty = this.ctx.options.difficulties.shop;
+  }
+
+  private startNewGame(): void {
+    clearSavedGame('shop');
+    this.difficulty = this.ctx.options.difficulties.shop;
+    this.template = this.data.templates[Math.floor(Math.random() * this.data.templates.length)];
+    this.currentGuess = {};
+    this.tags = {};
+    this.lockedCorrect = {};
+    this.history = [];
+    this.historyOffset = 0;
+    this.lastRcrf = null;
+    this.lastRcwf = null;
+    this.hintsUsed = 0;
+    this.phase = 'playing';
+    this.curtainFrame = 0;
+    this.inflateTimer = 0;
+    this.inflateSlot = null;
+    this.idleTime = 0;
+    this.secret = {};
+    this.secretVariants = {};
+    this.setupDifficultyAndShelves();
 
     sound.play('BAP_INTRO');
     this.rebuildStaticCache();
@@ -326,9 +410,11 @@ export class ShopGame implements GameScene {
     if (this.history.length === 1) {
       this.showTip(this.difficulty === 'advanced' ? 'ColorCountTipADV' : 'ColorCountTip', false, 6);
     }
+    this.saveProgress();
   }
 
   private finishGame(won: boolean): void {
+    clearSavedGame('shop');
     this.phase = won ? 'won' : 'lost';
     if (won) {
       sound.play('BAP_WIN_GAME');
@@ -661,6 +747,7 @@ export class ShopGame implements GameScene {
       const info = this.template.features[b.templateKey];
       if (info?.sound) sound.playId(info.sound);
       else sound.play('BAP_FACE_INFLATE');
+      this.saveProgress();
     }
   }
 
@@ -668,6 +755,7 @@ export class ShopGame implements GameScene {
     const cur = this.tags[cabinetKey] ?? 0;
     this.tags[cabinetKey] = ((cur + 1) % 3) as TagState;
     sound.play('UI_SELECT');
+    this.saveProgress();
   }
 
   onKeyDown(e: KeyboardEvent): void {

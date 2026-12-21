@@ -1,7 +1,8 @@
-import type { Difficulty, DiffStats, GameOptions, MiniGameId, StatsStore } from '../types/purble';
+import type { Difficulty, DiffStats, GameOptions, MiniGameId, SavedGameEnvelope, StatsStore } from '../types/purble';
 
 const OPTIONS_KEY = 'purble_place_options_v1';
 const STATS_KEY = 'purble_place_stats_v1';
+const SAVE_PREFIX = 'purble_place_save_v1_';
 
 const emptyDiff = (): DiffStats => ({
   played: 0,
@@ -23,6 +24,7 @@ export const defaultOptions = (): GameOptions => ({
   showTips: true,
   pairsUntimed: false,
   cakesOneAtATime: false,
+  alwaysContinue: false,
   difficulties: {
     pairs: 'beginner',
     cakes: 'beginner',
@@ -41,6 +43,7 @@ export function loadOptions(): GameOptions {
       showTips: parsed.showTips ?? def.showTips,
       pairsUntimed: parsed.pairsUntimed ?? def.pairsUntimed,
       cakesOneAtATime: parsed.cakesOneAtATime ?? def.cakesOneAtATime,
+      alwaysContinue: parsed.alwaysContinue ?? def.alwaysContinue,
       difficulties: {
         ...def.difficulties,
         ...(parsed.difficulties || {}),
@@ -123,4 +126,37 @@ export function resetAllStats(): StatsStore {
     // ignore
   }
   return fresh;
+}
+
+export function saveGameProgress<T>(game: MiniGameId, difficulty: Difficulty, summary: string, state: T): void {
+  try {
+    const env: SavedGameEnvelope<T> = {
+      game,
+      difficulty,
+      summary,
+      updatedAt: new Date().toISOString(),
+      state,
+    };
+    localStorage.setItem(`${SAVE_PREFIX}${game}`, JSON.stringify(env));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function loadSavedGame<T = unknown>(game: MiniGameId): SavedGameEnvelope<T> | null {
+  try {
+    const raw = localStorage.getItem(`${SAVE_PREFIX}${game}`);
+    if (!raw) return null;
+    return JSON.parse(raw) as SavedGameEnvelope<T>;
+  } catch {
+    return null;
+  }
+}
+
+export function clearSavedGame(game: MiniGameId): void {
+  try {
+    localStorage.removeItem(`${SAVE_PREFIX}${game}`);
+  } catch {
+    // ignore
+  }
 }

@@ -1,9 +1,21 @@
 import { assets } from '../core/assets';
 import { sound } from '../core/audio';
 import { MoviePlayer } from '../core/movie';
-import { recordGameResult } from '../core/storage';
-import type { Difficulty, PairsCardDef, PairsManifest } from '../types/purble';
+import { clearSavedGame, recordGameResult, saveGameProgress } from '../core/storage';
+import type { Difficulty, PairsCardDef, PairsManifest, SavedGameEnvelope } from '../types/purble';
 import type { GameScene, SceneContext } from './SceneTypes';
+
+export interface PairsSavedState {
+  levelIdx: number;
+  score: number;
+  turns: number;
+  totalPairsFound: number;
+  sneakTokens: number;
+  timeLeft: number;
+  totalTime: number;
+  untimed: boolean;
+  tiles: { cardId: number | null; matched: boolean }[];
+}
 
 interface Tile {
   index: number;
@@ -64,7 +76,12 @@ export class PairsGame implements GameScene {
   private redBarCache: HTMLCanvasElement;
   private jarCache: HTMLCanvasElement;
 
-  constructor(ctx: SceneContext, data: PairsManifest, difficulty: Difficulty) {
+  constructor(
+    ctx: SceneContext,
+    data: PairsManifest,
+    difficulty: Difficulty,
+    saved?: SavedGameEnvelope<PairsSavedState> | null
+  ) {
     this.ctx = ctx;
     this.data = data;
     this.difficulty = difficulty;
@@ -80,7 +97,84 @@ export class PairsGame implements GameScene {
     this.jarCache.height = 240;
     this.ctx.setToolbar({ canNewGame: true, canHint: false, gameId: 'pairs' });
     sound.preload(['Con_TileFlip', 'Con_Correct', 'Con_TileFlip_Incorrect', 'Con_BoardCleared', 'Con_Win']);
-    this.startNewGame();
+    if (saved?.state) {
+      this.restoreFromSaved(saved.state);
+    } else {
+      this.startNewGame();
+    }
+  }
+
+  saveProgress(): void {
+    if (this.phase === 'won' || this.phase === 'lost') return;
+    if (this.turns === 0 && this.score === 0 && this.levelIdx === 0) return;
+    const state: PairsSavedState = {
+      levelIdx: this.levelIdx,
+      score: this.score,
+      turns: this.turns,
+      totalPairsFound: this.totalPairsFound,
+      sneakTokens: this.sneakTokens,
+      timeLeft: this.timeLeft,
+      totalTime: this.totalTime,
+      untimed: this.untimed,
+      tiles: this.tiles.map((t) => ({ cardId: t.card ? t.card.id : null, matched: t.state === 'matched' })),
+    };
+    const cfg = this.data.modes[this.difficulty];
+    const bTxt = cfg.levels.length > 1 ? `Board ${this.levelIdx + 1}/${cfg.levels.length} • ` : '';
+    saveGameProgress('pairs', this.difficulty, `${bTxt}Score: ${this.score}`, state);
+  }
+
+  private restoreFromSaved(st: PairsSavedState): void {
+    const cfg = this.data.modes[this.difficulty];
+    this.levelIdx = st.levelIdx;
+    this.score = st.score;
+    this.turns = st.turns;
+    this.totalPairsFound = st.totalPairsFound;
+    this.sneakTokens = st.sneakTokens;
+    this.totalTime = st.totalTime;
+    this.timeLeft = st.timeLeft;
+    this.untimed = this.difficulty === 'beginner' || this.ctx.options.pairsUntimed;
+    this.flipped = [];
+    this.sneakTileIdx = -1;
+    this.sneakCooldown = 10;
+
+    const areaX = 166;
+    const areaY = 20;
+    const areaW = 460;
+    const areaH = 456;
+    const tileW = Math.floor((areaW - (cfg.cols - 1) * cfg.xSpacing) / cfg.cols);
+    const tileH = Math.floor((areaH - (cfg.rows - 1) * cfg.ySpacing) / cfg.rows);
+    const size = Math.min(tileW, tileH);
+    const gridW = cfg.cols * size + (cfg.cols - 1) * cfg.xSpacing;
+    const gridH = cfg.rows * size + (cfg.rows - 1) * cfg.ySpacing;
+    const startX = areaX + Math.floor((areaW - gridW) / 2);
+    const startY = areaY + Math.floor((areaH - gridH) / 2);
+
+    this.tiles = st.tiles.map((t, i) => {
+      const row = Math.floor(i / cfg.cols);
+      const col = i % cfg.cols;
+      const card = t.cardId !== null ? (this.data.cards.find((c) => c.id === t.cardId) ?? null) : null;
+      return {
+        index: i,
+        row,
+        col,
+        x: startX + col * (size + cfg.xSpacing),
+        y: startY + row * (size + cfg.ySpacing),
+        size,
+        card,
+        state: t.matched || card === null ? 'matched' : 'down',
+        flip: 0,
+        sneakIcon: false,
+        sparkAge: 0,
+      };
+    });
+
+    this.jarCache.getContext('2d')!.clearRect(0, 0, 240, 240);
+    const jarCount = Math.min(18, this.totalPairsFound);
+    for (let i = 0; i < jarCount; i++) this.addJarToken();
+
+    this.phase = 'playing';
+    this.rebuildStaticCache();
+    this.updateStatus();
   }
 
   private buildTimerCanvas(barKey: string): HTMLCanvasElement {
@@ -148,6 +242,7 @@ export class PairsGame implements GameScene {
   }
 
   private startNewGame(): void {
+    clearSavedGame('pairs');
     this.difficulty = this.ctx.options.difficulties.pairs;
     const cfg = this.data.modes[this.difficulty];
     this.levelIdx = 0;
@@ -411,6 +506,7 @@ export class PairsGame implements GameScene {
     t2.state = 'matched';
     this.onPairMatched(t1.card);
     this.checkBoardDone();
+    this.saveProgress();
   }
 
   private awardSneakBonusIfPresent(matchedTiles: (Tile | undefined)[]): void {
@@ -488,6 +584,7 @@ export class PairsGame implements GameScene {
   }
 
   private finishGame(won: boolean): void {
+    clearSavedGame('pairs');
     this.phase = won ? 'won' : 'lost';
     let finalScore = this.score;
     let timeBonus = 0;

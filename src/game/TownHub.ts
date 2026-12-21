@@ -1,6 +1,7 @@
 import { assets } from '../core/assets';
 import { sound } from '../core/audio';
 import { MoviePlayer } from '../core/movie';
+import { clearSavedGame, loadSavedGame } from '../core/storage';
 import type { MiniGameId } from '../types/purble';
 import type { GameScene, SceneContext } from './SceneTypes';
 
@@ -41,10 +42,10 @@ export class TownHub implements GameScene {
       sprite: 'UI/PURBLEPLACE/PURBLECONCENTRATIONBUTTON.XML',
       x: 2,
       y: 70,
-      hitX: 8,
-      hitY: 96,
-      hitW: 198,
-      hitH: 195,
+      hitX: 2,
+      hitY: 66,
+      hitW: 210,
+      hitH: 226,
     },
     {
       id: 'cakes',
@@ -52,10 +53,10 @@ export class TownHub implements GameScene {
       sprite: 'UI/PURBLEPLACE/COMFYCAKESBUTTON.XML',
       x: 210,
       y: 153,
-      hitX: 216,
-      hitY: 162,
-      hitW: 236,
-      hitH: 238,
+      hitX: 214,
+      hitY: 150,
+      hitW: 244,
+      hitH: 256,
     },
     {
       id: 'shop',
@@ -63,10 +64,10 @@ export class TownHub implements GameScene {
       sprite: 'UI/PURBLEPLACE/BUILDAPURBLEBUTTON.XML',
       x: 491,
       y: 145,
-      hitX: 515,
-      hitY: 152,
-      hitW: 274,
-      hitH: 232,
+      hitX: 492,
+      hitY: 145,
+      hitW: 300,
+      hitH: 245,
     },
   ];
 
@@ -159,7 +160,7 @@ export class TownHub implements GameScene {
     const hit = this.hitTest(x, y);
     const was = this.pressed;
     this.pressed = null;
-    if (!hit || hit.id !== was) return;
+    if (!hit || (was !== null && hit.id !== was)) return;
 
     sound.play('UI_BUTTON');
     if (hit.id === 'exit') {
@@ -168,6 +169,31 @@ export class TownHub implements GameScene {
     }
 
     const gameId = hit.id as MiniGameId;
+    const saved = loadSavedGame(gameId);
+    if (saved) {
+      if (this.ctx.options.alwaysContinue) {
+        this.ctx.openGame(gameId, saved.difficulty, saved);
+        return;
+      }
+      this.ctx.modals.showContinueOrNew(
+        gameId,
+        saved,
+        this.ctx.options.alwaysContinue,
+        (always) => {
+          this.ctx.setAlwaysContinue(always);
+          this.ctx.openGame(gameId, saved.difficulty, saved);
+        },
+        (always) => {
+          this.ctx.setAlwaysContinue(always);
+          clearSavedGame(gameId);
+          this.ctx.modals.showDifficulty(gameId, this.ctx.options.difficulties[gameId], (diff) => {
+            this.ctx.openGame(gameId, diff);
+          });
+        }
+      );
+      return;
+    }
+
     this.ctx.modals.showDifficulty(gameId, this.ctx.options.difficulties[gameId], (diff) => {
       this.ctx.openGame(gameId, diff);
     });

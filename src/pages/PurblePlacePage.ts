@@ -131,7 +131,11 @@ export async function mountPurblePlacePage(
       btnNew.style.display = canNewGame ? '' : 'none';
       btnHint.style.display = canHint ? '' : 'none';
     },
-    openGame: async (gameId, diff) => {
+    setAlwaysContinue: (val) => {
+      options = { ...options, alwaysContinue: val };
+      saveOptions(options);
+    },
+    openGame: async (gameId, diff, saved) => {
       if (diff && options.difficulties[gameId] !== diff) {
         options.difficulties[gameId] = diff;
         saveOptions(options);
@@ -146,20 +150,28 @@ export async function mountPurblePlacePage(
             : 'Loading Purble Shop...';
       loadingEl.style.display = 'flex';
       try {
-        const chosenDiff: Difficulty = diff ?? options.difficulties[gameId];
-        currentScene?.destroy?.();
+        const chosenDiff: Difficulty = saved?.difficulty ?? diff ?? options.difficulties[gameId];
+        currentScene?.saveProgress?.();
+        currentScene?.saveProgress?.();
+    currentScene?.destroy?.();
+    window.removeEventListener('beforeunload', onBeforeUnload);
         if (gameId === 'pairs') {
           const [data, mod] = await Promise.all([assets.loadPairs(), import('../game/PairsGame')]);
           if (destroyed) return;
-          currentScene = new mod.PairsGame(ctx, data, chosenDiff);
+          currentScene = new mod.PairsGame(ctx, data, chosenDiff, saved as never);
         } else if (gameId === 'cakes') {
           const [data, mod] = await Promise.all([assets.loadCakes(), import('../game/CakesGame')]);
           if (destroyed) return;
-          currentScene = new mod.CakesGame(ctx, data, chosenDiff);
+          currentScene = new mod.CakesGame(ctx, data, chosenDiff, saved as never);
         } else {
           const [data, mod] = await Promise.all([assets.loadShop(), import('../game/ShopGame')]);
           if (destroyed) return;
-          currentScene = new mod.ShopGame(ctx, data, chosenDiff);
+          currentScene = new mod.ShopGame(ctx, data, chosenDiff, saved as never);
+        }
+      } catch (err) {
+        console.error('Failed to open game:', gameId, err);
+        if (!destroyed) {
+          showTip('Load Error', 'Could not open this game. Please refresh the page and try again.', true, 6);
         }
       } finally {
         if (!destroyed) loadingEl.style.display = 'none';
@@ -168,10 +180,14 @@ export async function mountPurblePlacePage(
     goTown: () => {
       clearTip();
       modals.close();
-      currentScene?.destroy?.();
+      currentScene?.saveProgress?.();
+      currentScene?.saveProgress?.();
+    currentScene?.destroy?.();
+    window.removeEventListener('beforeunload', onBeforeUnload);
       currentScene = new TownHub(ctx);
     },
     goHome: () => {
+      currentScene?.saveProgress?.();
       if (document.fullscreenElement) {
         void document.exitFullscreen().catch(() => {});
       }
@@ -202,9 +218,14 @@ export async function mountPurblePlacePage(
   };
   const onPointerUp = (e: PointerEvent) => {
     if (!currentScene || modals.isOpen) return;
+    e.preventDefault();
     const [x, y] = toStageCoords(e);
     currentScene.onPointerUp(x, y, e.button);
   };
+  const onBeforeUnload = () => {
+    currentScene?.saveProgress?.();
+  };
+  window.addEventListener('beforeunload', onBeforeUnload);
   const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
   canvas.addEventListener('pointermove', onPointerMove);
@@ -313,7 +334,9 @@ export async function mountPurblePlacePage(
     window.cancelAnimationFrame(rafId);
     clearTip();
     modals.close();
+    currentScene?.saveProgress?.();
     currentScene?.destroy?.();
+    window.removeEventListener('beforeunload', onBeforeUnload);
     canvas.removeEventListener('pointermove', onPointerMove);
     canvas.removeEventListener('pointerdown', onPointerDown);
     canvas.removeEventListener('pointerup', onPointerUp);

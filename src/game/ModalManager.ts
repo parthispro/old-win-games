@@ -1,4 +1,4 @@
-import type { Difficulty, GameOptions, MiniGameId } from '../types/purble';
+import type { Difficulty, GameOptions, MiniGameId, SavedGameEnvelope } from '../types/purble';
 import { loadStats, resetAllStats } from '../core/storage';
 
 const DIFF_META: Record<MiniGameId, { title: string; opts: { id: Difficulty; label: string; desc: string }[] }> = {
@@ -59,6 +59,25 @@ export class ModalHost {
         ${actionsHtml ? `<div class="pp-modal-actions">${actionsHtml}</div>` : ''}
       </div>
     `;
+    const openedAt = performance.now();
+    let sawInteractionInside = false;
+    const markInside = () => {
+      sawInteractionInside = true;
+    };
+    wrap.addEventListener('pointerdown', markInside, true);
+    wrap.addEventListener('mousedown', markInside, true);
+    wrap.addEventListener('keydown', markInside, true);
+    // Block orphaned click events from a canvas pointerup that opened this modal
+    wrap.addEventListener(
+      'click',
+      (e) => {
+        if (!sawInteractionInside && (e.detail > 0 || performance.now() - openedAt < 120)) {
+          e.stopPropagation();
+          e.preventDefault();
+        }
+      },
+      true
+    );
     wrap.addEventListener('click', (e) => {
       if (e.target === wrap || (e.target as HTMLElement).closest('[data-close-modal]')) {
         this.close();
@@ -67,6 +86,48 @@ export class ModalHost {
     this.container.appendChild(wrap);
     this.activeModal = wrap;
     return wrap;
+  }
+
+  showContinueOrNew(
+    game: MiniGameId,
+    saved: SavedGameEnvelope,
+    alwaysContinue: boolean,
+    onContinue: (setAlways: boolean) => void,
+    onNew: (setAlways: boolean) => void
+  ): void {
+    const meta = DIFF_META[game];
+    const diffLabel = saved.difficulty.charAt(0).toUpperCase() + saved.difficulty.slice(1);
+    const el = this.open(
+      `${meta.title} — Saved Game Found`,
+      `<p style="margin:0 0 8px">You have a saved game in cache. What do you want to do?</p>
+       <div class="pp-choice-list">
+         <button class="pp-choice-btn selected" id="cont-saved">
+           <span class="pp-choice-title">Continue Saved Game</span>
+           <span class="pp-choice-sub">${diffLabel} &bull; ${saved.summary}</span>
+         </button>
+         <button class="pp-choice-btn" id="cont-new">
+           <span class="pp-choice-title">Play New Game</span>
+           <span class="pp-choice-sub">Ignore the saved game and start fresh</span>
+         </button>
+       </div>
+       <label class="pp-check-row" style="margin-top:12px">
+         <input type="checkbox" id="cont-always" ${alwaysContinue ? 'checked' : ''} />
+         Always continue saved games automatically
+       </label>`,
+      `<button class="pp-secondary-btn" data-close-modal>Cancel</button>`
+    );
+
+    const getAlways = () => (el.querySelector('#cont-always') as HTMLInputElement).checked;
+    el.querySelector('#cont-saved')?.addEventListener('click', () => {
+      const always = getAlways();
+      this.close();
+      onContinue(always);
+    });
+    el.querySelector('#cont-new')?.addEventListener('click', () => {
+      const always = getAlways();
+      this.close();
+      onNew(always);
+    });
   }
 
   showDifficulty(
@@ -136,6 +197,7 @@ export class ModalHost {
       <div style="font-weight:700;margin-bottom:4px">Game Options</div>
       <label class="pp-check-row"><input type="checkbox" id="opt-sound" ${options.soundEnabled ? 'checked' : ''} /> Play sounds</label>
       <label class="pp-check-row"><input type="checkbox" id="opt-tips" ${options.showTips ? 'checked' : ''} /> Show gameplay tips</label>
+      <label class="pp-check-row"><input type="checkbox" id="opt-always-cont" ${options.alwaysContinue ? 'checked' : ''} /> Always continue saved games</label>
       ${extraCheck}
       `,
       `
@@ -158,6 +220,7 @@ export class ModalHost {
       };
       next.soundEnabled = (el.querySelector('#opt-sound') as HTMLInputElement).checked;
       next.showTips = (el.querySelector('#opt-tips') as HTMLInputElement).checked;
+      next.alwaysContinue = (el.querySelector('#opt-always-cont') as HTMLInputElement).checked;
       const untimed = el.querySelector('#opt-untimed') as HTMLInputElement | null;
       if (untimed) next.pairsUntimed = untimed.checked;
       const onecake = el.querySelector('#opt-onecake') as HTMLInputElement | null;
